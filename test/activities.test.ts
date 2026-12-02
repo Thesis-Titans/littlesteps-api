@@ -215,6 +215,92 @@ describe("activities planning and completion API", () => {
       expect(deleteAgain.status).toBe(404);
       expect(deleteAgain.body.error.code).toBe("RESOURCE_NOT_FOUND");
     });
+
+    it("deduplicates repeated POST for the same child, activityId, and scheduledDate", async () => {
+      const first = await request(app)
+        .post(`/api/v1/children/${childA.id}/plans`)
+        .set("Authorization", AUTH_A)
+        .send({ activityId: "act-ph-bahay-bahayan-01", scheduledDate: "2026-11-05" });
+
+      expect(first.status).toBe(201);
+
+      const second = await request(app)
+        .post(`/api/v1/children/${childA.id}/plans`)
+        .set("Authorization", AUTH_A)
+        .send({ activityId: "act-ph-bahay-bahayan-01", scheduledDate: "2026-11-05" });
+
+      expect(second.status).toBe(200);
+      expect(second.body.id).toBe(first.body.id);
+
+      const listDay = await request(app)
+        .get(`/api/v1/children/${childA.id}/plans?date=2026-11-05`)
+        .set("Authorization", AUTH_A);
+      expect(listDay.status).toBe(200);
+      expect(listDay.body).toHaveLength(1);
+    });
+
+    it("allows the same activityId on another date or for another child", async () => {
+      const day1 = await request(app)
+        .post(`/api/v1/children/${childA.id}/plans`)
+        .set("Authorization", AUTH_A)
+        .send({ activityId: "act-1", scheduledDate: "2026-11-05" });
+      expect(day1.status).toBe(201);
+
+      const day2 = await request(app)
+        .post(`/api/v1/children/${childA.id}/plans`)
+        .set("Authorization", AUTH_A)
+        .send({ activityId: "act-1", scheduledDate: "2026-11-06" });
+      expect(day2.status).toBe(201);
+      expect(day2.body.id).not.toBe(day1.body.id);
+
+      await childrenStore.create("uid-a", {
+        id: "33333333-3333-4333-8333-333333333333",
+        caregiverId: "uid-a",
+        name: "Sibling A2",
+        ageBand: "24-35m",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+
+      const siblingPlan = await request(app)
+        .post("/api/v1/children/33333333-3333-4333-8333-333333333333/plans")
+        .set("Authorization", AUTH_A)
+        .send({ activityId: "act-1", scheduledDate: "2026-11-05" });
+      expect(siblingPlan.status).toBe(201);
+    });
+
+    it("allows re-adding the same activity on the same date after deleting or skipping", async () => {
+      const first = await request(app)
+        .post(`/api/v1/children/${childA.id}/plans`)
+        .set("Authorization", AUTH_A)
+        .send({ activityId: "act-1", scheduledDate: "2026-11-05" });
+      expect(first.status).toBe(201);
+
+      await request(app)
+        .delete(`/api/v1/children/${childA.id}/plans/${first.body.id}`)
+        .set("Authorization", AUTH_A)
+        .expect(204);
+
+      const afterDelete = await request(app)
+        .post(`/api/v1/children/${childA.id}/plans`)
+        .set("Authorization", AUTH_A)
+        .send({ activityId: "act-1", scheduledDate: "2026-11-05" });
+      expect(afterDelete.status).toBe(201);
+      expect(afterDelete.body.id).not.toBe(first.body.id);
+
+      await request(app)
+        .patch(`/api/v1/children/${childA.id}/plans/${afterDelete.body.id}`)
+        .set("Authorization", AUTH_A)
+        .send({ status: "skipped" })
+        .expect(200);
+
+      const afterSkip = await request(app)
+        .post(`/api/v1/children/${childA.id}/plans`)
+        .set("Authorization", AUTH_A)
+        .send({ activityId: "act-1", scheduledDate: "2026-11-05" });
+      expect(afterSkip.status).toBe(201);
+      expect(afterSkip.body.id).not.toBe(afterDelete.body.id);
+    });
   });
 
   describe("caregiver ownership isolation (BOLA defense)", () => {
