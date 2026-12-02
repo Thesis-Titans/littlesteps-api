@@ -102,14 +102,15 @@ activitiesRouter.post("/", async (request, response) => {
     updatedAt: now.toISOString()
   };
 
+  let result;
   try {
-    await getPlansStore().create(uidOf(request), childId, plan);
+    result = await getPlansStore().create(uidOf(request), childId, plan);
   } catch (error) {
     if (!isAborted(error)) throw error;
     return void unavailable(response);
   }
 
-  response.status(201).json(toPublic(plan));
+  response.status(result.created ? 201 : 200).json(toPublic(result.plan));
 });
 
 activitiesRouter.patch("/:planId", async (request, response) => {

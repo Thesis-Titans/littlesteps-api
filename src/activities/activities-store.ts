@@ -3,10 +3,15 @@ import { FieldPath, getFirestore } from "firebase-admin/firestore";
 import { stripUndefined } from "../strip-undefined.js";
 import type { PlansListFilter, StoredPlan } from "./types.js";
 
+export type CreatePlanResult = {
+  plan: StoredPlan;
+  created: boolean;
+};
+
 export interface PlansStore {
   list(uid: string, childId: string, filter?: PlansListFilter): Promise<StoredPlan[]>;
   get(uid: string, childId: string, planId: string): Promise<StoredPlan | null>;
-  create(uid: string, childId: string, plan: StoredPlan): Promise<boolean>;
+  create(uid: string, childId: string, plan: StoredPlan): Promise<CreatePlanResult>;
   update(uid: string, childId: string, planId: string, fn: (current: StoredPlan) => StoredPlan): Promise<StoredPlan | null>;
   delete(uid: string, childId: string, planId: string): Promise<boolean>;
   deleteAllForChild?(uid: string, childId: string): Promise<void>;
@@ -46,8 +51,24 @@ export function createFirestorePlansStore(): PlansStore {
       return snap.exists ? ownedBy(uid, childId, snap.data() as StoredPlan) : null;
     },
     async create(uid, childId, plan) {
-      await col(uid, childId).doc(plan.id).set(stripUndefined(plan));
-      return true;
+      const plansCol = col(uid, childId);
+      const duplicateQuery = plansCol
+        .where("scheduledDate", "==", plan.scheduledDate)
+        .where("activityId", "==", plan.activityId);
+
+      return getFirestore().runTransaction(async (tx) => {
+        const snap = await tx.get(duplicateQuery);
+        const existing = snap.docs
+          .map((d) => ownedBy(uid, childId, d.data() as StoredPlan))
+          .find((p): p is StoredPlan => p !== null && p.status !== "skipped");
+
+        if (existing) {
+          return { plan: existing, created: false };
+        }
+
+        tx.set(plansCol.doc(plan.id), stripUndefined(plan));
+        return { plan, created: true };
+      });
     },
     async update(uid, childId, planId, fn) {
       const ref = col(uid, childId).doc(planId);
@@ -95,8 +116,22 @@ export function createMemoryPlansStore(): PlansStore & { data: Map<string, Store
       return ownedBy(uid, childId, data.get(`${uid}/${childId}/${planId}`));
     },
     async create(uid, childId, plan) {
-      data.set(`${uid}/${childId}/${plan.id}`, { ...plan });
-      return true;
+      const prefix = `${uid}/${childId}/`;
+      for (const [k, existingRaw] of data.entries()) {
+        if (!k.startsWith(prefix)) continue;
+        const existing = ownedBy(uid, childId, existingRaw);
+        if (
+          existing &&
+          existing.scheduledDate === plan.scheduledDate &&
+          existing.activityId === plan.activityId &&
+          existing.status !== "skipped"
+        ) {
+          return { plan: { ...existing }, created: false };
+        }
+      }
+
+      data.set(`${prefix}${plan.id}`, { ...plan });
+      return { plan: { ...plan }, created: true };
     },
     async update(uid, childId, planId, fn) {
       const current = ownedBy(uid, childId, data.get(`${uid}/${childId}/${planId}`));
