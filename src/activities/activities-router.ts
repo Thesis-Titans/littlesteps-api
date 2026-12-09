@@ -8,6 +8,7 @@ import {
   toErrorDetails
 } from "./schemas.js";
 import {
+  DuplicatePlanError,
   createFirestorePlansStore,
   type PlansStore
 } from "./activities-store.js";
@@ -150,6 +151,14 @@ activitiesRouter.patch("/:planId", async (request, response) => {
       };
     });
   } catch (error) {
+    if (error instanceof DuplicatePlanError) {
+      return void response.status(409).json({
+        error: {
+          code: "CONFLICT",
+          message: "This activity is already planned for that date."
+        }
+      });
+    }
     if (!isAborted(error)) throw error;
     return void unavailable(response);
   }

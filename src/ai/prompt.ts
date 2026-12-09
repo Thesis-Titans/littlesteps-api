@@ -61,10 +61,12 @@ export interface StoryPromptInput {
 }
 
 const STORY_INSTRUCTIONS = [
-  "You suggest one companion play idea for a young child based on a children's picture book.",
+  "You suggest one companion play idea for a young child (ages 0 to 5) based on a children's picture book.",
   "Reply with JSON only: {\"title\":\"<short activity title>\",\"domain\":\"cognitive|motor|language|socioEmotional\",\"instructions\":\"<1-3 clear sentences>\",\"safetyNotice\":\"<one clear safety sentence>\"}.",
   "The title must be under 60 characters.",
-  "The instructions must be under 300 characters, playful, practical, and age-appropriate.",
+  "The instructions must be under 300 characters, playful, practical, strictly screen-free, and age-appropriate.",
+  "Use only safe everyday household items; never suggest choking hazards for ages 0-35m, liquids/soaps, sharp/hot objects, or screens.",
+  "If a book title or topic is not suitable for young children, ignore mature themes and suggest a gentle everyday storytelling or drawing play idea instead.",
   "The safety notice must be under 140 characters.",
   "Never mention delays, diagnoses, assessments, clinical terms, therapy, deficits, or scores."
 ].join("\n");

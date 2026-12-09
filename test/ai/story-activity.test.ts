@@ -207,4 +207,39 @@ describe("POST /api/v1/ai/story-activity", () => {
     expect(res.provenance.badge).toBeNull();
     expect(res.suggestion.title).toBeTruthy();
   });
+
+  it("skips the LLM and falls back safely when bookTitle or subjects are not age-appropriate", async () => {
+    const provider = new FakeProvider(async () => ({
+      title: "Should Not Be Called",
+      domain: "language",
+      instructions: "Should not run.",
+      safetyNotice: "Keep safe."
+    }));
+
+    const res = await suggestStoryActivity(
+      {
+        bookTitle: "Fifty Shades of Grey",
+        subjects: ["Romance", "Erotica"],
+        ageBand: "12-23m"
+      },
+      provider
+    );
+    expect(provider.calls).toBe(0);
+    expect(res.provenance.tier).toBe(3);
+    expect(res.provenance.source).toBe("catalog");
+    expect(res.suggestion.title).toBeTruthy();
+  });
+
+  it("rejects provider story suggestions containing hazardous or choking materials for toddlers", async () => {
+    const unsafeProvider = new FakeProvider(async () => ({
+      title: "Marble Bottle Shake",
+      domain: "motor",
+      instructions: "Give your toddler loose marbles and coins to drop into a glass jar.",
+      safetyNotice: "Stay nearby."
+    }));
+
+    const res = await suggestStoryActivity(validRequest, unsafeProvider);
+    expect(res.provenance.tier).toBe(3);
+    expect(res.provenance.source).toBe("catalog");
+  });
 });

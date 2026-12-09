@@ -169,7 +169,105 @@ describe("GET /api/v1/catalog/weather", () => {
     expect(res.status).toBe(200);
     expect(res.headers["cache-control"]).toBe("public, max-age=60");
     expect(res.body.condition).toBe("unavailable");
+    expect(res.body.advisoryLevel).toBe("none");
+    expect(res.body.advisoryReason).toBe("none");
     expect(res.body.suggestedSetting).toBe("either");
     expect(res.body.hint).toBeNull();
+  });
+
+  it("classifies thunderstorms as severe warning advisory", async () => {
+    const mockPayload = {
+      current: {
+        time: "2026-12-09T14:00",
+        temperature_2m: 27.5,
+        apparent_temperature: 30.1,
+        precipitation: 4.0,
+        weather_code: 95,
+        wind_speed_10m: 32
+      },
+      hourly: {
+        time: Array.from({ length: 24 }, (_, h) => `2026-12-09T${String(h).padStart(2, "0")}:00`),
+        precipitation_probability: Array.from({ length: 24 }, (_, h) => (h >= 14 && h < 20 ? 90 : 10)),
+        temperature_2m: Array.from({ length: 24 }, () => 27)
+      }
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => mockPayload
+    } as unknown as Response);
+
+    const res = await request(app).get("/api/v1/catalog/weather?latitude=10.72&longitude=122.56");
+    expect(res.status).toBe(200);
+    expect(res.body.condition).toBe("thunderstorm");
+    expect(res.body.advisoryLevel).toBe("warning");
+    expect(res.body.advisoryReason).toBe("thunderstorm");
+    expect(res.body.suggestedSetting).toBe("indoor");
+    expect(res.body.hint).toBe("Stormy weather ahead · Indoor play advised");
+  });
+
+  it("classifies PAGASA Danger heat index (>= 42C) as severe heat warning", async () => {
+    const mockPayload = {
+      current: {
+        time: "2026-12-09T13:00",
+        temperature_2m: 34.0,
+        apparent_temperature: 43.2,
+        precipitation: 0,
+        weather_code: 0,
+        wind_speed_10m: 8
+      },
+      hourly: {
+        time: Array.from({ length: 24 }, (_, h) => `2026-12-09T${String(h).padStart(2, "0")}:00`),
+        precipitation_probability: Array.from({ length: 24 }, () => 5),
+        temperature_2m: Array.from({ length: 24 }, () => 34)
+      }
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => mockPayload
+    } as unknown as Response);
+
+    const res = await request(app).get("/api/v1/catalog/weather?latitude=14.60&longitude=120.98");
+    expect(res.status).toBe(200);
+    expect(res.body.heatFlag).toBe(true);
+    expect(res.body.apparentTempC).toBe(43.2);
+    expect(res.body.advisoryLevel).toBe("warning");
+    expect(res.body.advisoryReason).toBe("heat");
+    expect(res.body.suggestedSetting).toBe("indoor");
+    expect(res.body.hint).toBe("Extreme heat today · Stay indoors");
+  });
+
+  it("uses the next 6 hours from current.time instead of midnight hours 00:00-05:00", async () => {
+    const mockPayload = {
+      current: {
+        time: "2026-12-09T14:00",
+        temperature_2m: 28.0,
+        apparent_temperature: 30.0,
+        precipitation: 0,
+        weather_code: 1,
+        wind_speed_10m: 10
+      },
+      hourly: {
+        time: Array.from({ length: 24 }, (_, h) => `2026-12-09T${String(h).padStart(2, "0")}:00`),
+        // High rain probability at 02:00 (already passed), low rain in afternoon (14:00-19:00)
+        precipitation_probability: Array.from({ length: 24 }, (_, h) => (h === 2 ? 95 : 10)),
+        temperature_2m: Array.from({ length: 24 }, () => 28)
+      }
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => mockPayload
+    } as unknown as Response);
+
+    const res = await request(app).get("/api/v1/catalog/weather?latitude=10.31&longitude=123.89");
+    expect(res.status).toBe(200);
+    expect(res.body.rainChance).toBe(10);
+    expect(res.body.advisoryLevel).toBe("none");
+    expect(res.body.suggestedSetting).toBe("outdoor");
   });
 });

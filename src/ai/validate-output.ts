@@ -71,12 +71,19 @@ export interface StoryPick {
   safetyNotice: string;
 }
 
-/** Validates LLM story companion play suggestion; returns null if any validation check fails or denylist is hit. */
-export function validateStoryOutput(reply: unknown): StoryPick | null {
+/** Validates LLM story companion play suggestion; returns null if any validation, hazard, or denylist check fails. */
+export function validateStoryOutput(reply: unknown, ageBand?: AgeBand): StoryPick | null {
   const parsed = StoryReplySchema.safeParse(reply);
   if (!parsed.success) return null;
   const { title, domain, instructions, safetyNotice } = parsed.data;
   if (hitsDenylist(title) || hitsDenylist(instructions) || hitsDenylist(safetyNotice)) {
+    return null;
+  }
+  const effectiveAgeBand: AgeBand = ageBand ?? "12-23m";
+  if (
+    containsHazardousMaterial(title, effectiveAgeBand) ||
+    containsHazardousMaterial(instructions, effectiveAgeBand)
+  ) {
     return null;
   }
   return { title, domain, instructions, safetyNotice };

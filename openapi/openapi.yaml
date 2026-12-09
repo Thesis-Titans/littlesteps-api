@@ -494,6 +494,12 @@ paths:
             minLength: 1
             maxLength: 100
             example: caterpillar
+        - name: ageBand
+          in: query
+          required: false
+          description: Optional child age band to focus early-childhood subject scoping
+          schema:
+            $ref: '#/components/schemas/AgeBand'
         - name: limit
           in: query
           required: false
@@ -2071,6 +2077,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BookItem'
+        filteredNotice:
+          type: [string, 'null']
+          description: Caregiver-facing message when a query or results were filtered for ages 0 to 5
+          example: Storybooks search is limited to children's books for ages 0 to 5.
         provenance:
           type: object
           required:
@@ -2188,7 +2198,7 @@ components:
     WeatherResponse:
       type: object
       additionalProperties: false
-      required: [condition, rainChance, heatFlag, suggestedSetting, hint, provenance]
+      required: [condition, rainChance, heatFlag, advisoryLevel, advisoryReason, suggestedSetting, hint, provenance]
       properties:
         condition:
           type: string
@@ -2201,6 +2211,18 @@ components:
         heatFlag:
           type: boolean
           example: false
+        apparentTempC:
+          type: [number, 'null']
+          description: Current apparent temperature (heat index) in degrees Celsius when available
+          example: 30.4
+        advisoryLevel:
+          type: string
+          enum: [none, caution, warning]
+          example: none
+        advisoryReason:
+          type: string
+          enum: [none, rain, thunderstorm, heat]
+          example: none
         suggestedSetting:
           $ref: '#/components/schemas/Setting'
         hint:

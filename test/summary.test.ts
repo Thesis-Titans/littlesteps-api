@@ -265,7 +265,7 @@ describe("Weekly Summary API (FR-05)", () => {
 
       expect(res.status).toBe(200);
       expect(res.body.completedActivityCount).toBe(2);
-      expect(res.body.totalPlannedActivities).toBe(4);
+      expect(res.body.totalPlannedActivities).toBe(3);
       expect(res.body.observedMilestoneCount).toBe(2);
       expect(res.body.domainDistribution).toEqual({
         motor: 1,
@@ -536,6 +536,40 @@ describe("Weekly Summary API (FR-05)", () => {
       expect(res.status).toBe(200);
       expect(res.body.completedActivityCount).toBe(1);
       expect(res.body.domainDistribution.socioEmotional).toBe(1);
+    });
+
+    it("includes target-week plans even when more than 100 earlier plans exist", async () => {
+      for (let i = 0; i < 105; i++) {
+        await plansStore.create("uid-a", childA.id, {
+          id: `older-plan-${i}`,
+          childId: childA.id,
+          caregiverId: "uid-a",
+          activityId: `act-old-${i}`,
+          scheduledDate: "2026-01-10",
+          status: "completed",
+          createdAt: "2026-01-10T08:00:00Z",
+          updatedAt: "2026-01-10T08:00:00Z"
+        });
+      }
+
+      await plansStore.create("uid-a", childA.id, {
+        id: "target-week-plan",
+        childId: childA.id,
+        caregiverId: "uid-a",
+        activityId: "act-001",
+        scheduledDate: "2026-11-04",
+        status: "completed",
+        createdAt: "2026-11-04T08:00:00Z",
+        updatedAt: "2026-11-04T08:00:00Z"
+      });
+
+      const res = await request(app)
+        .get(`/api/v1/children/${childA.id}/summary/weekly?week=2026-W45`)
+        .set("Authorization", AUTH_A);
+
+      expect(res.status).toBe(200);
+      expect(res.body.completedActivityCount).toBe(1);
+      expect(res.body.totalPlannedActivities).toBe(1);
     });
   });
 });

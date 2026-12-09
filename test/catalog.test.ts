@@ -3,6 +3,7 @@ import request from "supertest";
 import { app } from "../src/app.js";
 import { SYNTHETIC_ACTIVITIES } from "./fixtures/catalog-activities.synthetic.js";
 import { buildUserAgent, clearBooksCache, setCatalogActivities } from "../src/catalog/catalog-service.js";
+import { clearBookSearchRateLimitForTest } from "../src/catalog/catalog-router.js";
 
 // ---------------------------------------------------------------------------
 // Helpers – deterministic mock fetch responses for Open Library
@@ -45,6 +46,7 @@ describe("Learning Catalog API (/api/v1/catalog)", () => {
   beforeEach(() => {
     setCatalogActivities(SYNTHETIC_ACTIVITIES);
     clearBooksCache();
+    clearBookSearchRateLimitForTest();
     vi.restoreAllMocks();
   });
 
@@ -301,11 +303,77 @@ describe("Learning Catalog API (/api/v1/catalog)", () => {
     });
 
     it("returns search results or fallback matching query", async () => {
+      vi.stubGlobal("fetch", makeFetchFail());
       const res = await request(app).get("/api/v1/catalog/books/search?q=caterpillar&limit=3");
       expect(res.status).toBe(200);
       expect(Array.isArray(res.body.books)).toBe(true);
       expect(res.body.books.length).toBeGreaterThan(0);
+      expect(res.body.books[0].title).toContain("Caterpillar");
       expect(res.headers["cache-control"]).toMatch(/public, max-age=\d+/);
+    });
+
+    it("blocks mature queries like Fifty shades of grey without calling Open Library", async () => {
+      const mockFetch = makeFetchOk({ numFound: 1, docs: [] });
+      vi.stubGlobal("fetch", mockFetch);
+
+      const res = await request(app).get("/api/v1/catalog/books/search?q=Fifty%20shades%20of%20grey&ageBand=12-23m");
+      expect(res.status).toBe(200);
+      expect(res.body.books).toEqual([]);
+      expect(res.body.totalCount).toBe(0);
+      expect(res.body.filteredNotice).toContain("ages 0 to 5");
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it("scopes upstream queries to early-childhood subjects and filters out adult or uncategorized works", async () => {
+      const mockFetch = makeFetchOk({
+        numFound: 3,
+        docs: [
+          {
+            key: "/works/OL1W",
+            title: "Adult Romance Novel",
+            author_name: ["Author One"],
+            subject: ["Romance", "Erotica", "Fiction"]
+          },
+          {
+            key: "/works/OL2W",
+            title: "Uncategorized Mystery Book",
+            author_name: ["Author Two"],
+            subject: []
+          },
+          {
+            key: "/works/OL3W",
+            title: "Sleepy Little Bear",
+            author_name: ["Author Three"],
+            cover_i: 12345,
+            subject: ["Bedtime", "Picture books", "Animals"]
+          }
+        ]
+      });
+      vi.stubGlobal("fetch", mockFetch);
+
+      const res = await request(app).get("/api/v1/catalog/books/search?q=bear&ageBand=12-23m&limit=5");
+      expect(res.status).toBe(200);
+      const calledUrl = decodeURIComponent(String(mockFetch.mock.calls[0]?.[0] ?? ""));
+      expect(calledUrl).toContain("picture books");
+      expect(calledUrl).toContain('-subject:("erotica"');
+      expect(res.body.books).toHaveLength(1);
+      expect(res.body.books[0].title).toBe("Sleepy Little Bear");
+    });
+
+    it("returns empty array instead of unrelated fallback books when fallback search has no match", async () => {
+      vi.stubGlobal("fetch", makeFetchFail());
+
+      const res = await request(app).get("/api/v1/catalog/books/search?q=zzzznotabook");
+      expect(res.status).toBe(200);
+      expect(res.body.provenance.source).toBe("local-fallback");
+      expect(res.body.books).toEqual([]);
+      expect(res.body.totalCount).toBe(0);
+    });
+
+    it("returns 400 INVALID_INPUT when ageBand is invalid", async () => {
+      const res = await request(app).get("/api/v1/catalog/books/search?q=bear&ageBand=72-84m");
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("INVALID_INPUT");
     });
   });
 });
