@@ -99,8 +99,10 @@ export function computeWeeklySummary(
   now = new Date(),
   catalogById?: ReadonlyMap<string, CatalogActivity>
 ): WeeklySummary {
-  // Filter plans scheduled within the week window
-  const weekPlans = plans.filter((p) => p.scheduledDate >= weekStart && p.scheduledDate <= weekEnd);
+  // Filter active plans scheduled within the week window (excluding skipped entries).
+  const weekPlans = plans.filter(
+    (p) => p.scheduledDate >= weekStart && p.scheduledDate <= weekEnd && p.status !== "skipped"
+  );
   const completedPlans = weekPlans.filter((p) => p.status === "completed");
 
   // Filter milestone observations observed within the week window

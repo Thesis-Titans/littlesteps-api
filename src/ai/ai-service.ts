@@ -1,4 +1,5 @@
 import { getApprovedActivities, getCatalogActivityById } from "../catalog/catalog-service.js";
+import { hasBlockedBookSubject, isBlockedBookQuery } from "../catalog/books-safety.js";
 import type { CatalogActivity } from "../catalog/types.js";
 import { cleanMaterials, screenMaterialsForSafety } from "./sanitize.js";
 import { buildAdaptPrompt, buildCustomPlayPrompt, buildPrompt, buildStoryPrompt } from "./prompt.js";
@@ -342,8 +343,9 @@ export async function suggestStoryActivity(
 ): Promise<StoryActivityResponse> {
   const startedAt = Date.now();
   const bookTitle = (request.bookTitle ?? request.title)!.trim();
+  const isUnsafeBook = isBlockedBookQuery(bookTitle) || hasBlockedBookSubject(request.subjects);
 
-  if (provider) {
+  if (!isUnsafeBook && provider) {
     try {
       const prompt = buildStoryPrompt({
         bookTitle,
@@ -351,7 +353,7 @@ export async function suggestStoryActivity(
         ageBand: request.ageBand
       });
       const reply = await callWithTimeout(provider, prompt, timeoutMs);
-      const validated = validateStoryOutput(reply);
+      const validated = validateStoryOutput(reply, request.ageBand);
       if (validated) {
         logEvent("ai.story_provider_ok", 1, startedAt);
         return {
@@ -369,10 +371,13 @@ export async function suggestStoryActivity(
     } catch (error) {
       logEvent("ai.story_provider_failed", 3, startedAt, error instanceof Error ? error.name : "Unknown");
     }
+  } else if (isUnsafeBook) {
+    logEvent("ai.story_blocked_book", 3, startedAt);
   }
 
   logEvent("ai.story_fallback", 3, startedAt);
-  const fallback = await findStoryFallbackActivity(request.ageBand, request.subjects);
+  const safeSubjects = isUnsafeBook ? [] : request.subjects;
+  const fallback = await findStoryFallbackActivity(request.ageBand, safeSubjects);
   return {
     bookTitle,
     suggestion: fallback,

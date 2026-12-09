@@ -496,5 +496,27 @@ describe("activities planning and completion API", () => {
       expect(res.headers["retry-after"]).toBe("1");
       expect(res.body.error.code).toBe("SERVICE_UNAVAILABLE");
     });
+
+    it("returns 409 CONFLICT when rescheduling a plan onto a date that already has that activity", async () => {
+      const first = await request(app)
+        .post(`/api/v1/children/${childA.id}/plans`)
+        .set("Authorization", AUTH_A)
+        .send({ activityId: "act-1", scheduledDate: "2026-11-01" });
+      const second = await request(app)
+        .post(`/api/v1/children/${childA.id}/plans`)
+        .set("Authorization", AUTH_A)
+        .send({ activityId: "act-1", scheduledDate: "2026-11-02" });
+
+      expect(first.status).toBe(201);
+      expect(second.status).toBe(201);
+
+      const res = await request(app)
+        .patch(`/api/v1/children/${childA.id}/plans/${second.body.id}`)
+        .set("Authorization", AUTH_A)
+        .send({ scheduledDate: "2026-11-01" });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe("CONFLICT");
+    });
   });
 });

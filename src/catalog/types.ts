@@ -109,7 +109,8 @@ export const BookItemSchema = z.object({
   title: z.string(),
   authors: z.array(z.string()),
   coverUrl: z.string().nullable(),
-  subjects: z.array(z.string())
+  subjects: z.array(z.string()),
+  ageBands: z.array(AgeBandSchema).optional()
 });
 export type BookItem = z.infer<typeof BookItemSchema>;
 
@@ -117,6 +118,7 @@ export const BooksResponseSchema = z.object({
   subject: z.string(),
   totalCount: z.number().int(),
   books: z.array(BookItemSchema),
+  filteredNotice: z.string().nullable().optional(),
   provenance: z.object({
     source: z.string(),
     license: z.string().optional()
@@ -140,6 +142,7 @@ export type BooksQuery = z.infer<typeof BooksQuerySchema>;
 
 export const BooksSearchQuerySchema = z.object({
   q: z.string().trim().min(1).max(100),
+  ageBand: AgeBandSchema.optional(),
   limit: z.preprocess(
     (value) => (value !== undefined ? Number(value) : 10),
     z.number().int().min(1).max(20)
@@ -166,10 +169,19 @@ export const WeatherProvenanceSchema = z.object({
 });
 export type WeatherProvenance = z.infer<typeof WeatherProvenanceSchema>;
 
+export const WeatherAdvisoryLevelSchema = z.enum(["none", "caution", "warning"]);
+export type WeatherAdvisoryLevel = z.infer<typeof WeatherAdvisoryLevelSchema>;
+
+export const WeatherAdvisoryReasonSchema = z.enum(["none", "rain", "thunderstorm", "heat"]);
+export type WeatherAdvisoryReason = z.infer<typeof WeatherAdvisoryReasonSchema>;
+
 export const WeatherResponseSchema = z.object({
   condition: z.string(),
   rainChance: z.number().int().min(0).max(100),
   heatFlag: z.boolean(),
+  apparentTempC: z.number().nullable().optional(),
+  advisoryLevel: WeatherAdvisoryLevelSchema,
+  advisoryReason: WeatherAdvisoryReasonSchema,
   suggestedSetting: SettingSchema,
   hint: z.string().nullable(),
   provenance: WeatherProvenanceSchema

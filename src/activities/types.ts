@@ -44,5 +44,7 @@ export interface PublicPlan {
 
 export interface PlansListFilter {
   date?: string;
+  fromDate?: string;
+  toDate?: string;
   status?: PlanStatus;
 }

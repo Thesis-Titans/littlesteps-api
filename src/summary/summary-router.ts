@@ -42,7 +42,10 @@ summaryRouter.get("/weekly", async (request, response) => {
   const bounds = isoWeekBounds(weekId);
 
   const [plans, milestones, catalogItems] = await Promise.all([
-    getPlansStore().list(uidOf(request), childId),
+    getPlansStore().list(uidOf(request), childId, {
+      fromDate: bounds.weekStart,
+      toDate: bounds.weekEnd
+    }),
     getMilestonesStore().list(uidOf(request), childId),
     getCatalogStore().list()
   ]);

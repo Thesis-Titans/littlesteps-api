@@ -1,5 +1,6 @@
 import {
   CatalogActivitySchema,
+  type AgeBand,
   type BookItem,
   type BooksResponse,
   type CatalogActivitiesQuery,
@@ -10,6 +11,12 @@ import {
   type CatalogRhymesQuery
 } from "./types.js";
 import { FALLBACK_BOOKS } from "./fixtures/books.fallback.js";
+import {
+  CHILD_SAFE_SEARCH_NOTICE,
+  buildChildSafeOpenLibraryQuery,
+  isBlockedBookQuery,
+  isChildAppropriateBook
+} from "./books-safety.js";
 import {
   createInMemoryCatalogStore,
   createInMemoryMilestoneCatalogStore,
@@ -258,7 +265,7 @@ export async function getBooksCatalog(
       }>;
     };
 
-    const books: BookItem[] = data.docs
+    const rawBooks: BookItem[] = data.docs
       ? data.docs.map((doc) => {
           const rawKey = doc.key ?? "";
           const id = rawKey.replace("/works/", "") || rawKey;
@@ -282,12 +289,13 @@ export async function getBooksCatalog(
           };
         });
 
+    const books = rawBooks.filter((book) => isChildAppropriateBook(book)).slice(0, limit);
+
     const result: BooksResponse = {
       subject,
       totalCount: data.numFound ?? data.work_count ?? books.length,
       books,
       provenance: {
-        // Fix #2: Open Library data licensing; covers and books may carry their own rights.
         source: "Open Library (Internet Archive)",
         license: OPEN_LIBRARY_LICENSE
       }
@@ -317,9 +325,11 @@ export async function getBooksCatalog(
 export async function searchBooksCatalog(
   query: string,
   limit = 10,
+  ageBand?: AgeBand,
   fetchTimeoutMs = 3000
 ): Promise<{ response: BooksResponse; fromCache: boolean }> {
-  const cacheKey = `search:${query.toLowerCase().trim()}:${limit}`;
+  const normalizedQuery = query.toLowerCase().trim();
+  const cacheKey = `search:${normalizedQuery}:${ageBand ?? "all"}:${limit}`;
   const now = Date.now();
   const cached = booksCache.get(cacheKey);
 
@@ -327,8 +337,28 @@ export async function searchBooksCatalog(
     return { response: cached.data, fromCache: true };
   }
 
+  // Layer 1: block mature or non-child-safe search queries before contacting Open Library.
+  if (isBlockedBookQuery(query)) {
+    const blockedResponse: BooksResponse = {
+      subject: `search:${query}`,
+      totalCount: 0,
+      books: [],
+      filteredNotice: CHILD_SAFE_SEARCH_NOTICE,
+      provenance: {
+        source: "Open Library (Internet Archive)",
+        license: OPEN_LIBRARY_LICENSE
+      }
+    };
+    setBooksCache(cacheKey, { timestamp: now, ttlMs: CACHE_TTL_MS, data: blockedResponse });
+    return { response: blockedResponse, fromCache: false };
+  }
+
   try {
-    const upstreamUrl = `https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&language=eng&limit=${limit}&fields=key,title,author_name,cover_i,subject`;
+    const scopedQuery = buildChildSafeOpenLibraryQuery(query, ageBand);
+    const upstreamLimit = Math.min(40, Math.max(limit * 3, 15));
+    const upstreamUrl =
+      `https://openlibrary.org/search.json?q=${encodeURIComponent(scopedQuery)}` +
+      `&language=eng&limit=${upstreamLimit}&fields=key,title,author_name,cover_i,subject`;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), fetchTimeoutMs);
 
@@ -354,22 +384,34 @@ export async function searchBooksCatalog(
       }>;
     };
 
-    const books: BookItem[] = (data.docs ?? []).map((doc) => {
-      const rawKey = doc.key ?? "";
-      const id = rawKey.replace("/works/", "") || rawKey;
-      return {
-        id,
-        title: doc.title ?? "Untitled",
-        authors: doc.author_name ?? [],
-        coverUrl: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg?default=false` : null,
-        subjects: (doc.subject ?? []).slice(0, 5)
-      };
-    });
+    const rawDocs = data.docs ?? [];
+    // Layer 2: require early-childhood subject indicators and reject mature or YA tags.
+    const books: BookItem[] = rawDocs
+      .filter((doc) =>
+        isChildAppropriateBook({
+          title: doc.title ?? "",
+          subjects: doc.subject ?? []
+        })
+      )
+      .slice(0, limit)
+      .map((doc) => {
+        const rawKey = doc.key ?? "";
+        const id = rawKey.replace("/works/", "") || rawKey;
+        return {
+          id,
+          title: doc.title ?? "Untitled",
+          authors: (doc.author_name ?? []).filter(Boolean),
+          coverUrl: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg?default=false` : null,
+          subjects: (doc.subject ?? []).slice(0, 5)
+        };
+      });
 
+    const filteredOutAll = rawDocs.length > 0 && books.length === 0;
     const result: BooksResponse = {
       subject: `search:${query}`,
-      totalCount: data.numFound ?? books.length,
+      totalCount: books.length,
       books,
+      ...(filteredOutAll ? { filteredNotice: CHILD_SAFE_SEARCH_NOTICE } : {}),
       provenance: {
         source: "Open Library (Internet Archive)",
         license: OPEN_LIBRARY_LICENSE
@@ -379,14 +421,17 @@ export async function searchBooksCatalog(
     setBooksCache(cacheKey, { timestamp: now, ttlMs: CACHE_TTL_MS, data: result });
     return { response: result, fromCache: false };
   } catch {
-    const lower = query.toLowerCase();
-    const matching = FALLBACK_BOOKS.filter(
-      (b) =>
+    const lower = normalizedQuery;
+    const matching = FALLBACK_BOOKS.filter((b) => {
+      const matchesAge = !ageBand || !b.ageBands || b.ageBands.includes(ageBand);
+      if (!matchesAge) return false;
+      return (
         b.title.toLowerCase().includes(lower) ||
         b.authors.some((a) => a.toLowerCase().includes(lower)) ||
         b.subjects.some((s) => s.toLowerCase().includes(lower))
-    );
-    const fallbackList = (matching.length > 0 ? matching : FALLBACK_BOOKS).slice(0, limit);
+      );
+    });
+    const fallbackList = matching.slice(0, limit);
 
     const fallbackResponse: BooksResponse = {
       subject: `search:${query}`,

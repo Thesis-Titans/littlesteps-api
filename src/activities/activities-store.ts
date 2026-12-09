@@ -8,6 +8,14 @@ export type CreatePlanResult = {
   created: boolean;
 };
 
+/** Thrown when updating a plan would create a duplicate non-skipped entry on the same date. */
+export class DuplicatePlanError extends Error {
+  constructor() {
+    super("A plan for this activity already exists on the selected date.");
+    this.name = "DuplicatePlanError";
+  }
+}
+
 export interface PlansStore {
   list(uid: string, childId: string, filter?: PlansListFilter): Promise<StoredPlan[]>;
   get(uid: string, childId: string, planId: string): Promise<StoredPlan | null>;
@@ -37,6 +45,13 @@ export function createFirestorePlansStore(): PlansStore {
       let query: FirebaseFirestore.Query = col(uid, childId);
       if (filter?.date) {
         query = query.where("scheduledDate", "==", filter.date);
+      } else {
+        if (filter?.fromDate) {
+          query = query.where("scheduledDate", ">=", filter.fromDate);
+        }
+        if (filter?.toDate) {
+          query = query.where("scheduledDate", "<=", filter.toDate);
+        }
       }
       if (filter?.status) {
         query = query.where("status", "==", filter.status);
@@ -71,13 +86,33 @@ export function createFirestorePlansStore(): PlansStore {
       });
     },
     async update(uid, childId, planId, fn) {
-      const ref = col(uid, childId).doc(planId);
+      const plansCol = col(uid, childId);
+      const ref = plansCol.doc(planId);
       return getFirestore().runTransaction(async (tx) => {
         const snap = await tx.get(ref);
         const current = snap.exists ? ownedBy(uid, childId, snap.data() as StoredPlan) : null;
         if (!current) return null;
         const next = fn(current);
-        tx.set(ref, stripUndefined(next)); // set replaces the doc, so cleared fields are removed
+
+        if (
+          next.status !== "skipped" &&
+          (next.scheduledDate !== current.scheduledDate ||
+            next.activityId !== current.activityId ||
+            current.status === "skipped")
+        ) {
+          const duplicateQuery = plansCol
+            .where("scheduledDate", "==", next.scheduledDate)
+            .where("activityId", "==", next.activityId);
+          const duplicateSnap = await tx.get(duplicateQuery);
+          const conflict = duplicateSnap.docs
+            .map((d) => ownedBy(uid, childId, d.data() as StoredPlan))
+            .find((p): p is StoredPlan => p !== null && p.id !== planId && p.status !== "skipped");
+          if (conflict) {
+            throw new DuplicatePlanError();
+          }
+        }
+
+        tx.set(ref, stripUndefined(next));
         return next;
       });
     },
@@ -105,6 +140,8 @@ export function createMemoryPlansStore(): PlansStore & { data: Map<string, Store
         .map(([, v]) => ownedBy(uid, childId, v))
         .filter((p): p is StoredPlan => p !== null)
         .filter((p) => (filter?.date ? p.scheduledDate === filter.date : true))
+        .filter((p) => (!filter?.date && filter?.fromDate ? p.scheduledDate >= filter.fromDate : true))
+        .filter((p) => (!filter?.date && filter?.toDate ? p.scheduledDate <= filter.toDate : true))
         .filter((p) => (filter?.status ? p.status === filter.status : true))
         .sort((a, b) =>
           a.scheduledDate.localeCompare(b.scheduledDate) ||
@@ -134,10 +171,33 @@ export function createMemoryPlansStore(): PlansStore & { data: Map<string, Store
       return { plan: { ...plan }, created: true };
     },
     async update(uid, childId, planId, fn) {
-      const current = ownedBy(uid, childId, data.get(`${uid}/${childId}/${planId}`));
+      const prefix = `${uid}/${childId}/`;
+      const current = ownedBy(uid, childId, data.get(`${prefix}${planId}`));
       if (!current) return null;
       const next = fn(current);
-      data.set(`${uid}/${childId}/${planId}`, { ...next });
+
+      if (
+        next.status !== "skipped" &&
+        (next.scheduledDate !== current.scheduledDate ||
+          next.activityId !== current.activityId ||
+          current.status === "skipped")
+      ) {
+        for (const [k, existingRaw] of data.entries()) {
+          if (!k.startsWith(prefix)) continue;
+          const existing = ownedBy(uid, childId, existingRaw);
+          if (
+            existing &&
+            existing.id !== planId &&
+            existing.scheduledDate === next.scheduledDate &&
+            existing.activityId === next.activityId &&
+            existing.status !== "skipped"
+          ) {
+            throw new DuplicatePlanError();
+          }
+        }
+      }
+
+      data.set(`${prefix}${planId}`, { ...next });
       return next;
     },
     async delete(uid, childId, planId) {

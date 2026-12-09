@@ -20,6 +20,33 @@ import {
 
 const catalogRouter = Router();
 
+const BOOK_SEARCH_WINDOW_MS = 60 * 1000;
+const BOOK_SEARCH_MAX_PER_WINDOW = 60;
+const bookSearchHits = new Map<string, { count: number; resetAt: number }>();
+
+export function clearBookSearchRateLimitForTest(): void {
+  bookSearchHits.clear();
+}
+
+function checkBookSearchRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const entry = bookSearchHits.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    if (bookSearchHits.size >= 500) {
+      for (const [key, value] of bookSearchHits) {
+        if (now >= value.resetAt) bookSearchHits.delete(key);
+      }
+    }
+    bookSearchHits.set(ip, { count: 1, resetAt: now + BOOK_SEARCH_WINDOW_MS });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  if (entry.count >= BOOK_SEARCH_MAX_PER_WINDOW) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
+  }
+  entry.count += 1;
+  return { allowed: true, retryAfterSec: 0 };
+}
+
 catalogRouter.get("/activities", async (request: Request, response: Response) => {
   const queryResult = CatalogActivitiesQuerySchema.safeParse(request.query);
 
@@ -131,6 +158,19 @@ catalogRouter.get("/books", async (request: Request, response: Response) => {
 });
 
 catalogRouter.get("/books/search", async (request: Request, response: Response) => {
+  const clientIp = request.ip ?? request.socket.remoteAddress ?? "unknown";
+  const rate = checkBookSearchRateLimit(clientIp);
+  if (!rate.allowed) {
+    response.setHeader("Retry-After", String(rate.retryAfterSec));
+    response.status(429).json({
+      error: {
+        code: "RATE_LIMITED",
+        message: "Too many book searches. Please wait a moment and try again."
+      }
+    });
+    return;
+  }
+
   const queryResult = BooksSearchQuerySchema.safeParse(request.query);
 
   if (!queryResult.success) {
@@ -144,8 +184,8 @@ catalogRouter.get("/books/search", async (request: Request, response: Response) 
     return;
   }
 
-  const { q, limit } = queryResult.data;
-  const { response: booksData, fromCache } = await searchBooksCatalog(q, limit);
+  const { q, ageBand, limit } = queryResult.data;
+  const { response: booksData, fromCache } = await searchBooksCatalog(q, limit, ageBand);
 
   const isFallback = booksData.provenance.source === "local-fallback";
   response.setHeader("Cache-Control", isFallback ? "public, max-age=60" : "public, max-age=3600");
